@@ -81,7 +81,7 @@
   <section id="results" hidden>
     <div class="cards" id="cards"></div>
     <div class="viewer">
-      <div class="canvaswrap"><canvas id="cv"></canvas><div class="orient l">R</div><div class="orient r">L</div><div class="orient t">A</div><div class="orient b">P</div></div>
+      <div class="canvaswrap"><canvas id="cv"></canvas><div id="pCursor" class="pcursor"></div><div class="orient l">R</div><div class="orient r">L</div><div class="orient t">A</div><div class="orient b">P</div></div>
       <aside class="vtools">
         <label class="slice">Slice <b id="zlab"></b><input type="range" id="z" min="0" value="0"></label>
         <div class="row">
@@ -95,8 +95,26 @@
         </div>
         <label class="row"><input type="checkbox" id="oAi" checked> <i class="sw ai"></i> AI mask</label>
         <label class="row"><input type="checkbox" id="oCsf" checked> <i class="sw csf"></i> CSF baseline</label>
+        <label class="row" id="oLabelRow" style="display:none"><input type="checkbox" id="oLabel" checked> <i class="sw lab"></i> Edited label</label>
         <label class="row">Opacity <input type="range" id="alpha" min="0" max="1" step="0.05" value="0.45"></label>
         <button class="btn small" id="jump">Go to largest ventricle slice</button>
+        <div class="paint">
+          <button class="btn small pedit" id="pEdit" title="Correct the ventricle outline by hand; the edited label can be exported to retrain the model">&#9998; Edit label (paint)</button>
+          <div id="paintTools" hidden>
+            <div class="seg ptool"><button id="pBrush" class="on" title="Paint (B)">Brush</button><button id="pErase" title="Erase (E)">Eraser</button></div>
+            <label class="row">Size <input type="range" id="pSize" min="1" max="15" step="1" value="4"><b id="pSizeV">4 mm</b></label>
+            <label class="row chk" title="Only fill voxels of CSF density (−10 to 25 HU), so the brush does not spill into brain or bone"><input type="checkbox" id="pSmart" checked> Smart brush (CSF density only)</label>
+            <div class="pbtns">
+              <button class="btn small" id="pUndo" title="Undo (Ctrl/Cmd+Z)">Undo</button>
+              <button class="btn small" id="pPrev" title="Copy the slice below onto this one">Copy slice below</button>
+              <button class="btn small" id="pNext" title="Copy the slice above onto this one">Copy slice above</button>
+              <button class="btn small" id="pClear">Clear slice</button>
+            </div>
+            <div class="row pfrom"><button class="btn small" id="pReset">Start again from</button>
+              <select id="pFrom"><option value="csf">CSF baseline</option><option value="ai">AI mask</option><option value="empty">Empty</option></select></div>
+            <p class="hint">Paint the ventricles in orange; erase what is not ventricle. Keys: B brush, E eraser, [ ] size, Ctrl/Cmd+Z undo, ↑ ↓ slice. Export the corrected label from <a href="#research-tools">Research export</a> to retrain the model.</p>
+          </div>
+        </div>
         <p class="hint">Scroll or use ↑ ↓ to change slice. Radiological view: patient right on the left.</p>
         <div id="sliceInfo" class="sliceinfo"></div>
       </aside>
@@ -106,6 +124,7 @@
       <button class="btn small" id="dlCsv">Per-slice areas (CSV)</button>
       <button class="btn small" id="dlAi">AI mask (.nii.gz)</button>
       <button class="btn small" id="dlCsf">Baseline mask (.nii.gz)</button>
+      <button class="btn small" id="dlLabel" disabled>Edited label (.nii.gz)</button>
       <button class="btn small" id="dlCt">CT volume (.nii.gz)</button>
       <button class="btn small" id="dlJson">Summary (JSON)</button>
     </div>
@@ -134,6 +153,7 @@
         <li><b>AI U-Net.</b> Each slice is windowed to −100…100 HU, histogram-equalised (bit-exact with OpenCV) and segmented at 512 × 512 by a 2D U-Net exported to ONNX and run with ONNX Runtime Web (WebGPU or multi-threaded WebAssembly).
           The published architecture is a ResNet-34 U-Net with self-attention trained with generalised Dice loss. A voxel is kept as ventricle where P &gt; 0.5, then the paper's slice-to-slice consistency filter is applied.</li>
         <li><b>CSF baseline (no AI).</b> Brain is found per slice as the largest soft-tissue region inside bone; voxels at −5…16 HU more than 3 mm inside the brain edge are grouped in 3D and the central components are kept. Expect it to include some cisternal CSF and to miss slit-like ventricles.</li>
+        <li><b>Correct and teach.</b> <em>Edit label (paint)</em> lets you fix the outline in orange, slice by slice. A Research export with the training pack ticked carries the CT and your corrected label, and <code>tools/train_from_packs.py</code> uses those packs to retrain the model a case at a time.</li>
         <li><b>Measure.</b> Ventricular volume = voxel count × voxel volume. The agreement between the two masks is shown as a Dice coefficient.</li>
       </ol>
       <p><b>Bring your own weights.</b> No trained weights for the published model are public. Train on your labelled scans with <code>tools/train.py</code>, export with <code>tools/export_onnx.py</code>, then use <em>Load .onnx</em> or add the file to <code>lib/models.js</code>. See the <a href="https://github.com/freemanwd/NeuroKids#readme">README</a>.</p>

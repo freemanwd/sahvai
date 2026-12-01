@@ -123,3 +123,24 @@ footer { margin-top: 28px; color: var(--dim); font-size: 13px; border-top: 1px s
 .rtools .export-bar { background: transparent; border: 0; padding: 8px 0 0; margin-top: 0; }
 .export-btn:disabled { opacity: .4; cursor: not-allowed; transform: none; box-shadow: none; }
 .tag a { color: var(--acc2); }
+.sw.lab { background: #ff7300; }
+.card.lab { border-top: 3px solid #ff7300; }
+.paint { border-top: 1px solid var(--line); padding-top: 10px; display: flex; flex-direction: column; gap: 8px; }
+.pedit.active { background: #ff7300; border-color: #ff7300; color: #1a0d00; font-weight: 700; }
+#paintTools { display: flex; flex-direction: column; gap: 8px; }
+#paintTools[hidden] { display: none; }
+.ptool { align-self: flex-start; }
+.ptool button { background: transparent; color: var(--text); border: 0; border-right: 1px solid var(--line); padding: 4px 12px; font: inherit; font-size: 13.5px; cursor: pointer; }
+.ptool button:last-child { border-right: 0; }
+.ptool button.on { background: #ff7300; color: #1a0d00; font-weight: 700; }
+.pbtns { display: flex; flex-wrap: wrap; gap: 6px; }
+.pfrom select { font-size: 13px; padding: 3px 6px; }
+.vtools .chk { font-size: 13px; }
+canvas.painting { cursor: none; touch-action: none; }
+.pcursor { position: absolute; display: none; pointer-events: none; border: 2px solid #ff7300; border-radius: 50%; box-shadow: 0 0 0 1px rgba(0,0,0,.6); }
+.pcursor.erase { border-color: #e5e7eb; border-style: dashed; }
+.rx .train { border: 1px dashed #7c3a00; border-radius: 10px; padding: 8px 10px; margin: 10px 0 4px; background: #1a1208; }
+.rx .train .chk { flex-direction: row; align-items: center; gap: 6px; font-size: 13px; color: var(--text); font-weight: 500; }
+.rx .train .anno { margin-top: 6px; }
+.rx .train .warn { color: #f5c451; }
+.rx .tstat { color: #ffb070; font-weight: 600; margin: 0 0 6px; }

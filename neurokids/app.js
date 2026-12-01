@@ -3,6 +3,7 @@ import { MODELS } from './lib/models.js';
 import { niftiGz, sliceCsv, save } from './lib/export.js';
 import { toMarkdown, toText, toPDF, toPNG } from './lib/report.js';
 import { mountResearch, updateResearch } from './lib/research.js';
+import { initPaint } from './lib/paint.js';
 
 const $ = id => document.getElementById(id);
 const t0 = performance.now();
@@ -97,16 +98,23 @@ function onMessage({ data }) {
 }
 
 // ---- results
-function show() {
+function renderCards() {
   const { stats: s, info: i, V } = R;
   $('results').hidden = false;
   const cards = [];
-  if (s.ai_ml !== undefined) cards.push(`<div class="card ai${R.aiDemo ? ' demo' : ''}"><div class="k">AI ventricular volume${R.aiDemo ? ' · DEMO' : ''}</div><div class="v">${s.ai_ml.toFixed(1)} <small>mL</small></div><div class="s">${R.aiDemo ? 'pipeline-test weights: not a measurement' : esc(R.model || '')}</div></div>`);
+  if (s.ai_ml !== undefined) cards.push(`<div class="card ai${R.aiDemo ? ' demo' : ''}"><div class="k">AI ventricular volume${R.aiDemo ? ' · DEMO' : ''}</div><div class="v">${s.ai_ml.toFixed(1)} <small>mL</small></div><div class="s">${R.aiDemo ? esc(R.model || '') + ': not yet validated' : esc(R.model || '')}</div></div>`);
   if (s.csf_ml !== undefined) cards.push(`<div class="card csf"><div class="k">CSF baseline volume</div><div class="v">${s.csf_ml.toFixed(1)} <small>mL</small></div><div class="s">threshold −5…16 HU, central components</div></div>`);
   if (s.dice_ai_vs_csf !== undefined) cards.push(`<div class="card"><div class="k">AI vs baseline agreement</div><div class="v">${s.dice_ai_vs_csf.toFixed(2)} <small>Dice</small></div><div class="s">1 = identical masks</div></div>`);
+  if (R.masks.label) { const n = R.labelInfo.edited.size; cards.push(`<div class="card lab"><div class="k">Edited label volume</div><div class="v">${labelMl().toFixed(1)} <small>mL</small></div><div class="s">from ${R.labelInfo.source === 'csf' ? 'CSF baseline' : R.labelInfo.source === 'ai' ? 'AI mask' : 'empty'} · ${n} slice${n === 1 ? '' : 's'} edited</div></div>`); }
   cards.push(`<div class="card"><div class="k">Series</div><div class="s" style="font-size:13.5px;color:var(--text)">${esc(i.series_description || i.source || '')}${i.patient_age ? ` · age ${esc(i.patient_age)}` : ''}<br>${V.nx}×${V.ny}×${V.nz} · ${V.spacing.map(x => x.toFixed(2)).join(' × ')} mm<br>${R.device ? (R.device === 'webgpu' ? 'WebGPU' : 'CPU') + ' · ' : ''}${R.seconds.toFixed(1)} s</div></div>`);
   $('cards').innerHTML = cards.join('');
-  $('dlAi').disabled = !R.masks.ai; $('dlCsf').disabled = !R.masks.csf;
+}
+function labelMl() { let c = 0; const m = R.masks.label; for (let i = 0; i < m.length; i++) c += m[i]; return c * R.V.spacing[0] * R.V.spacing[1] * R.V.spacing[2] / 1000; }
+function show() {
+  paint.reset();
+  renderCards();
+  $('dlAi').disabled = !R.masks.ai; $('dlCsf').disabled = !R.masks.csf; $('dlLabel').disabled = true;
+  $('oCsf').checked = true;
   $('oAi').parentElement.style.display = R.masks.ai ? '' : 'none';
   $('oCsf').parentElement.style.display = R.masks.csf ? '' : 'none';
   setupViewer();
@@ -138,13 +146,14 @@ function draw() {
   if (!R) return;
   const { V, masks } = R, z = +$('z').value, plane = V.nx * V.ny, o = z * plane;
   const [c, w] = $('win').value.split(',').map(Number), lo = c - w / 2, sc = 255 / w;
-  const al = +$('alpha').value, sa = $('oAi').checked && masks.ai, sb = $('oCsf').checked && masks.csf;
+  const al = +$('alpha').value, sa = $('oAi').checked && masks.ai, sb = $('oCsf').checked && masks.csf, sl = $('oLabel').checked && masks.label, la = Math.min(1, al + 0.15);
   const d = img.data, vol = V.data;
   for (let i = 0; i < plane; i++) {
     let g = (vol[o + i] - lo) * sc; g = g < 0 ? 0 : g > 255 ? 255 : g;
     let r = g, gg = g, b = g;
     const A = sa && masks.ai[o + i], B = sb && masks.csf[o + i];
-    if (A && B) { r = r * (1 - al) + 255 * al; gg = gg * (1 - al) + 255 * al; b = b * (1 - al) + 255 * al; }
+    if (sl && masks.label[o + i]) { r = r * (1 - la) + 255 * la; gg = gg * (1 - la) + 115 * la; b = b * (1 - la) + 0 * la; }
+    else if (A && B) { r = r * (1 - al) + 255 * al; gg = gg * (1 - al) + 255 * al; b = b * (1 - al) + 255 * al; }
     else if (A) { r = r * (1 - al) + 34 * al; gg = gg * (1 - al) + 211 * al; b = b * (1 - al) + 238 * al; }
     else if (B) { r = r * (1 - al) + 251 * al; gg = gg * (1 - al) + 146 * al; b = b * (1 - al) + 60 * al; }
     d[4 * i] = r; d[4 * i + 1] = gg; d[4 * i + 2] = b; d[4 * i + 3] = 255;
@@ -152,15 +161,20 @@ function draw() {
   ctx.putImageData(img, 0, 0);
   $('zlab').textContent = `${z + 1} / ${V.nz}`;
   const px = V.spacing[0] * V.spacing[1] / 100, parts = [];
-  for (const [k, lab] of [['ai', 'AI'], ['csf', 'Baseline']]) if (masks[k]) {
+  for (const [k, lab] of [['label', 'Edited label'], ['ai', 'AI'], ['csf', 'Baseline']]) if (masks[k]) {
     let n = 0; for (let i = o; i < o + plane; i++) n += masks[k][i];
     parts.push(`${lab}: ${(n * px).toFixed(2)} cm²`);
   }
   $('sliceInfo').innerHTML = `z = ${(V.origin[2] + z * V.spacing[2]).toFixed(1)} mm<br>` + parts.join('<br>') + (masks.ai && masks.csf ? '<br><small>white = both masks</small>' : '');
 }
-['z', 'win', 'oAi', 'oCsf', 'alpha'].forEach(id => $(id).addEventListener('input', draw));
+['z', 'win', 'oAi', 'oCsf', 'oLabel', 'alpha'].forEach(id => $(id).addEventListener('input', draw));
+let cardT = 0;
+const paint = initPaint({ cv, $, getR: () => R, draw, onChange: () => {
+  if (!R) return; $('dlLabel').disabled = !R.masks.label;
+  clearTimeout(cardT); cardT = setTimeout(() => { renderCards(); $('researchBox') && updateResearch($('researchBox'), R); }, 150);
+} });
 $('jump').onclick = () => { $('z').value = largest(); draw(); };
-cv.addEventListener('wheel', e => { if (!R) return; e.preventDefault(); $('z').value = +$('z').value + (e.deltaY > 0 ? -1 : 1); draw(); }, { passive: false });
+cv.addEventListener('wheel', e => { if (!R) return; if (paint.on && (e.ctrlKey || e.metaKey)) return; e.preventDefault(); $('z').value = +$('z').value + (e.deltaY > 0 ? -1 : 1); draw(); }, { passive: false });
 window.addEventListener('keydown', e => {
   if (!R || /INPUT|SELECT/.test(document.activeElement?.tagName) && document.activeElement.type !== 'range') return;
   if (e.key === 'ArrowUp' || e.key === 'ArrowDown') { e.preventDefault(); $('z').value = +$('z').value + (e.key === 'ArrowUp' ? 1 : -1); draw(); }
@@ -170,6 +184,7 @@ window.addEventListener('keydown', e => {
 const stamp = () => new Date().toISOString().slice(0, 10);
 $('dlCsv').onclick = () => R && save(sliceCsv(R.V, R.masks), `neurokids-slices-${stamp()}.csv`);
 $('dlAi').onclick = async () => R?.masks.ai && save(await niftiGz(R.masks.ai, R.V, 'NeuroKids AI ventricle mask'), `neurokids-ai-mask-${stamp()}.nii.gz`);
+$('dlLabel').onclick = async () => R?.masks.label && save(await niftiGz(R.masks.label, R.V, 'NeuroKids edited ventricle label'), `neurokids-label-${stamp()}.nii.gz`);
 $('dlCsf').onclick = async () => R?.masks.csf && save(await niftiGz(R.masks.csf, R.V, 'NeuroKids CSF baseline mask'), `neurokids-csf-mask-${stamp()}.nii.gz`);
 $('dlCt').onclick = async () => R && save(await niftiGz(R.V.data, R.V, 'NeuroKids CT (HU)'), `neurokids-ct-${stamp()}.nii.gz`);
 $('dlJson').onclick = () => {

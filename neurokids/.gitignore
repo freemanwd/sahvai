@@ -1,4 +1,10 @@
 __pycache__/
 runs/
 *.pth
+!models/neurokids-*.pth
+# training packs hold patient images: never commit them
+packs/
+training-packs/
+*_training.zip
+ct.nii.gz
 .DS_Store

@@ -39,7 +39,7 @@ Both report volume in mL. When both run, their Dice agreement is shown.
 
 The fast-radiology repository publishes code but **no trained weights**, and its sample data is 4 unique labelled slices from one scan.
 The site ships `models/neurokids-lite-test.onnx`, a small U-Net trained on those 3 slices (the 4th held out) purely to test the pipeline end to end.
-**It will not generalise to other patients.** Do not use its volumes.
+**It will not generalise to other patients.** Do not use its volumes. Retrained versions built from your hand-corrected cases appear in the model list as they are added (see *Improving the model with your cases*).
 
 To get a real model:
 
@@ -84,6 +84,45 @@ Please cite:
 - *Ventricular volume and width quantification using deep convolutional networks incorporated in a graphical user interface.* Brain and Spine 2024;4:103478. [doi:10.1016/j.bas.2024.103478](https://doi.org/10.1016/j.bas.2024.103478)
 
 NeuroKids does not include Ventricle's code or weights.
+
+## Improving the model with your cases
+
+The model gets better one case at a time. A person corrects the ventricle outline, and those corrections become the training data.
+
+**1. Correct the outline (paint mode).** Load a scan and press **Edit label (paint)** under the viewer.
+- The editable label starts from the CSF baseline (or the AI mask, or empty) and is drawn in **orange**.
+- Paint the missed ventricle with the **brush** and remove what isn't ventricle with the **eraser**.
+- **Smart brush** (on by default) only fills voxels of CSF density (−10 to 25 HU), so the brush doesn't spill into brain or bone.
+- Other tools: brush size, **Undo**, **Copy slice above/below**, **Clear slice**.
+- Keys: B brush, E eraser, [ ] brush size, Ctrl/Cmd+Z undo, ↑ ↓ change slice.
+- The **Edited label volume** card updates as you paint.
+
+**2. Export a training pack.** In **Research export**, tick **Include the CT and the edited label as a training pack**. Optionally add an annotator code, then press **Download this scan (.zip)**. Besides the usual de-identified record, the zip holds:
+- `ct.nii.gz`: the CT in HU, with no DICOM header or names
+- `label.nii.gz`: the hand-edited label, 1 = ventricular CSF
+- `training.json`: label source, edited slices and annotator
+
+The edited label volume also fills the dataset's *reference ventricular volume*.
+
+> Training packs contain patient images: a head CT can be rendered into a face. Share them only under your site's approvals (IRB/ethics, data-use agreement) and through approved channels. **Never commit them to this public repository.** `.gitignore` blocks the usual names.
+
+**3. Retrain.** Put every pack (zips or unzipped folders) in one private folder, then run:
+
+```bash
+pip install torch torchvision fastai pydicom opencv-python nibabel onnx onnxruntime onnxconverter-common
+python tools/train_from_packs.py --packs ~/neurokids-packs        # add --arch resnet34_sa on a GPU
+```
+
+Each run:
+- fine-tunes from the current weights (`models/neurokids-lite.pth`), so learning accumulates
+- adds the 4 public sample slices
+- holds out about 20% of the cases (once there are 3 or more) and scores the new and the previous model on them: Dice, and volume against the hand-edited label
+- writes `models/neurokids-lite-vN.onnx` with a model card (`.json`) listing cases, slices and scores
+- adds the version to `lib/models.js`
+
+New versions are marked `validated: false`, so the page keeps the AI method off by default. Set `validated: true` only after your own validation. Once the held-out scores look good, run again with `--final` to train on every case.
+
+**4. Publish.** Check the new model in the tool locally (`python3 -m http.server`), then commit the `models/` files and `lib/models.js` and push. Commit only the weights, never the packs.
 
 ## Outputs
 

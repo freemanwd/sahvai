@@ -26,7 +26,7 @@ const rows = S => [
   ['Compute', `${S.compute}${S.seconds ? `, ${S.seconds.toFixed(1)} s` : ''}`],
 ];
 const results = S => [
-  ...(S.ai != null ? [[`Ventricular volume, AI U-Net${S.aiDemo ? ' [DEMO]' : ''}`, `${f1(S.ai)} mL${S.aiDemo ? ' (pipeline-test weights: not a measurement)' : ''}`]] : []),
+  ...(S.ai != null ? [[`Ventricular volume, AI U-Net${S.aiDemo ? ' [DEMO]' : ''}`, `${f1(S.ai)} mL${S.aiDemo ? ' (unvalidated weights: not a measurement)' : ''}`]] : []),
   ...(S.csf != null ? [['Ventricular volume, CSF threshold baseline', `${f1(S.csf)} mL`]] : []),
   ...(S.dice != null ? [['Agreement, AI vs baseline (Dice)', S.dice.toFixed(2)]] : []),
   ...(S.peakArea != null ? [['Largest ventricular cross-section', `slice ${S.peakSlice} of ${S.nz}, ${S.peakArea.toFixed(2)} cm²`]] : []),
@@ -184,7 +184,7 @@ export async function toPNG(R, z, cv) {
     if (sub) { g.fillStyle = '#93a3ab'; g.font = F(17); g.textAlign = 'right'; g.fillText(sub, x + 706, y + 92); g.textAlign = 'left'; }
     y += 136;
   };
-  if (S.ai != null) card(`AI ventricular volume${S.aiDemo ? ' · DEMO' : ''}`, `${f1(S.ai)} mL`, S.aiDemo ? 'pipeline-test weights' : '', S.aiDemo ? '#6b7a82' : '#22d3ee');
+  if (S.ai != null) card(`AI ventricular volume${S.aiDemo ? ' · DEMO' : ''}`, `${f1(S.ai)} mL`, S.aiDemo ? 'unvalidated weights' : '', S.aiDemo ? '#6b7a82' : '#22d3ee');
   if (S.csf != null) card('CSF baseline volume', `${f1(S.csf)} mL`, 'threshold −5…16 HU', '#fb923c');
   if (S.dice != null) card('AI vs baseline agreement', `${S.dice.toFixed(2)} Dice`, '', '#94a3b8');
   g.fillStyle = '#cfd8dc'; g.font = F(18);

@@ -7,6 +7,7 @@ Training, export and test scripts for NeuroKids models. Run them from this folde
 | `neurokids_model.py` | `resnet34_sa` (the paper's fastai ResNet-34 U-Net with self-attention), `lite` (small U-Net for pipeline tests) and `BrowserWrapper`, the ONNX contract the page expects |
 | `preprocess.py` | reference preprocessing (−100…100 HU window → uint8 → `cv2.equalizeHist`) and the paper's slice-consistency post-processing |
 | `train.py` | trains on the paper's folder layout with generalised Dice loss and one-cycle Adam |
+| `train_from_packs.py` | progressive retraining from Research-export training packs (CT + hand-edited label): warm start, held-out scoring, versioned ONNX + model card, registers the version in `lib/models.js` |
 | `export_onnx.py` | checkpoint → ONNX (optional float16 weights), with metadata and a PyTorch parity check |
 | `test-preprocess.mjs` | checks the browser preprocessing in `lib/hydro.js` against OpenCV, pixel for pixel |
 

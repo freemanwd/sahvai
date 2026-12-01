@@ -57,7 +57,7 @@ export const FIELDS = [
   F('oblique', 'imaging', 'yesno', 'Tilted / oblique acquisition'),
   F('tool', 'analysis', 'text', 'Tool', { note: 'NeuroKids hydrocephalus measurement tool' }),
   F('ai_model', 'analysis', 'text', 'AI model'),
-  F('ai_model_validated', 'analysis', 'yesno', 'AI model has validated weights', { note: '0 = pipeline-test weights; AI volume is not a measurement' }),
+  F('ai_model_validated', 'analysis', 'yesno', 'AI model has validated weights', { note: '0 = unvalidated weights; AI volume is not a measurement' }),
   F('app_version', 'analysis', 'text', 'App version'),
   F('compute', 'analysis', 'category', 'Compute', { choices: [['webgpu', 'WebGPU'], ['wasm', 'CPU (WebAssembly)']] }),
   F('runtime_s', 'analysis', 'number', 'Run time', { unit: 's' }),
@@ -65,7 +65,10 @@ export const FIELDS = [
   F('vol_ventricles_csf_ml', 'volumes', 'number', 'Ventricular volume, CSF threshold baseline', { unit: 'mL' }),
   F('vol_brain_approx_ml', 'volumes', 'number', 'Brain volume seen by the baseline (approximate)', { unit: 'mL' }),
   F('dice_ai_vs_csf', 'volumes', 'number', 'Dice, AI vs baseline', { min: 0, max: 1 }),
-  F('ref_ventricles_ml', 'reference', 'number', 'Reference (expert) ventricular volume', { unit: 'mL', note: 'optional; from manual segmentation' }),
+  F('ref_ventricles_ml', 'reference', 'number', 'Reference (expert) ventricular volume', { unit: 'mL', note: 'from manual segmentation; filled from the edited label when one exists' }),
+  F('label_source', 'reference', 'category', 'Edited label started from', { choices: [['csf', 'CSF baseline'], ['ai', 'AI mask'], ['empty', 'Empty (drawn from scratch)']], note: 'paint / annotate mode' }),
+  F('label_edited_slices', 'reference', 'integer', 'Slices edited by hand', { min: 0 }),
+  F('label_annotator', 'reference', 'text', 'Annotator code', { note: 'initials or a reader code; optional' }),
   F('ventriculomegaly_imaging', 'reference', 'yesno', 'Ventriculomegaly on imaging (reader)', { cde: 'Imaging hydrocephalus ventriculomegaly finding indicator', cde_id: 'C21757', source: CDE_CM }),
   F('evans_index', 'reference', 'number', "Evans' index (reader)", { min: 0, max: 1, cde: 'Evans index ratio value', cde_id: 'C60636', source: CDE_CM }),
   F('fohr', 'reference', 'number', 'Frontal and occipital horn ratio (reader)', { min: 0, max: 1, note: 'FOHR; widely used in pediatric hydrocephalus; no NINDS CDE' }),
@@ -157,6 +160,12 @@ export async function buildRecord(R, form) {
     rec[k] = v === '' || v == null ? null : f.type === 'category' ? String(v) : n == null ? null : f.type === 'integer' || f.type === 'yesno' ? Math.min(f.max ?? Infinity, Math.round(n)) : r3(n);
   }
   rec.etv_success_score = etvss(rec.age_months, rec.etiology, rec.previous_shunt);
+  if (R.masks && R.masks.label) {
+    let c = 0; const m = R.masks.label; for (let j = 0; j < m.length; j++) c += m[j];
+    if (rec.ref_ventricles_ml == null) rec.ref_ventricles_ml = r3(c * V.spacing[0] * V.spacing[1] * V.spacing[2] / 1000);
+    rec.label_source = R.labelInfo?.source || null; rec.label_edited_slices = R.labelInfo ? R.labelInfo.edited.size : null;
+    rec.label_annotator = (form.annotator || '').trim().slice(0, 16) || null;
+  }
   for (const k of OUTCOMES) rec[k] = null;
   for (const f of FIELDS) if (!(f.name in rec)) rec[f.name] = null;
   return rec;
@@ -225,6 +234,9 @@ provenance.json       methods, model, versions, compute and privacy notes
 fhir_bundle.json      the same measurements as HL7 FHIR R4 Observations (local code system)
 mask_ai.nii.gz        AI ventricle mask (when run), no patient metadata
 mask_csf.nii.gz       CSF baseline mask (when run), no patient metadata
+ct.nii.gz             training pack only: the CT in HU, no DICOM header
+label.nii.gz          training pack only: the hand-edited ventricle label (1 = ventricular CSF)
+training.json         training pack only: label source, edited slices, annotator code, grid
 
 Import record.csv, or the whole site dataset, into REDCap, NIH ScHARe, R or Python.
 Research and education use only; not a medical device.
@@ -257,12 +269,20 @@ const opt = (choices, v) => `<option value="">—</option>` + choices.map(([c, l
 
 function measText(R) {
   const st = R && R.stats; if (!st) return 'No scan loaded yet. Load one above to add it to the dataset; the dataset tools below work now.';
-  const m = [st.ai_ml != null ? `AI ${st.ai_ml.toFixed(1)} mL${R.aiDemo ? ' (demo weights)' : ''}` : '', st.csf_ml != null ? `CSF baseline ${st.csf_ml.toFixed(1)} mL` : ''].filter(Boolean).join(' · ');
+  const m = [st.ai_ml != null ? `AI ${st.ai_ml.toFixed(1)} mL${R.aiDemo ? ' (unvalidated weights)' : ''}` : '', st.csf_ml != null ? `CSF baseline ${st.csf_ml.toFixed(1)} mL` : ''].filter(Boolean).join(' · ');
   return `This scan: ${m || 'no volumes'}`;
 }
 // a new scan: refresh the box's summary line and age, keeping what the user typed
+function trainText(R) {
+  if (!R || !R.masks) return 'Training pack: load a scan, then use Edit label (paint) under the viewer to correct the ventricles.';
+  if (!R.masks.label) return 'Training pack: no edited label yet. Use Edit label (paint) under the viewer to correct the ventricles.';
+  let c = 0; const m = R.masks.label; for (let j = 0; j < m.length; j++) c += m[j];
+  const ml = c * R.V.spacing[0] * R.V.spacing[1] * R.V.spacing[2] / 1000, n = R.labelInfo ? R.labelInfo.edited.size : 0;
+  return `Edited label ready: ${ml.toFixed(1)} mL, ${n} slice${n === 1 ? '' : 's'} edited.`;
+}
 export function updateResearch(el, R) {
   el.querySelector('.meas').textContent = measText(R);
+  el.querySelector('.tstat').textContent = trainText(R);
   const age = dicomAgeMonths(R && R.info && R.info.patient_age), a = el.querySelector('.c-age_months');
   if (age != null && !a.value) { a.value = age; a.dispatchEvent(new Event('input', { bubbles: true })); }
 }
@@ -315,6 +335,12 @@ export function mountResearch(host, getR) {
       </div>
       <p class="fine">Outcomes (treatment success at 6 months, shunt dependence, re-intervention) are left blank, to be added later in your own database.</p>
     </details>
+    <div class="train">
+      <div class="tstat fine"></div>
+      <label class="chk"><input type="checkbox" class="withTrain"> Include the CT and the edited label as a <b>training pack</b> to improve the NeuroKids model</label>
+      <label class="anno">Annotator code (optional)<input class="annotator w6" maxlength="16" placeholder="e.g. GC"></label>
+      <p class="fine warn">The training pack adds <code>ct.nii.gz</code> (the CT in Hounsfield units, without DICOM header or names) and <code>label.nii.gz</code>. CT images are patient data: a head CT can be rendered into a face. Share training packs only under your site's approvals (IRB/ethics, data-use agreement) and only through approved channels.</p>
+    </div>
     <div class="acts">
       <button class="rbtn add" type="button">Add to site dataset</button>
       <button class="rbtn ghost dl" type="button">Download this scan (.zip)</button>
@@ -334,8 +360,9 @@ export function mountResearch(host, getR) {
     <p class="fine">Nothing leaves this computer unless you download it. The study ID becomes a pseudonym, made with a key kept in this browser; back the key up and use the same one on every computer at your site. Dates become days from the procedure. Images and names are never exported. Use under your site's approvals. Adapted from the SAHVAI Lab research export.</p>
   </div>`;
   host.replaceChildren(el);
+  el.querySelector('.tstat').textContent = trainText(R0.masks ? R0 : null);
   const q = c => el.querySelector(c), msg = (t, err) => { q('.msg').textContent = t; q('.msg').classList.toggle('err', !!err); };
-  const form = () => ({ studyId: q('.study').value, studyIsCode: q('.iscode').checked, scanNumber: q('.scanno').value, scanTiming: q('.timing').value,
+  const form = () => ({ annotator: q('.annotator').value, studyId: q('.study').value, studyIsCode: q('.iscode').checked, scanNumber: q('.scanno').value, scanTiming: q('.timing').value,
     procedureDate: q('.proc').value, scanDate: q('.scand').value, ...Object.fromEntries([...CLINICAL, ...READER].map(k => [k, q('.c-' + k).value])) });
   const keep = () => { const x = settings(); x.siteId = q('.site').value.trim().toUpperCase(); x.country = q('.country').value.trim().toUpperCase(); saveSettings(x); };
   const refresh = async () => {
@@ -360,9 +387,17 @@ export function mountResearch(host, getR) {
     const r = await record(); if (!r) return;
     const files = [{ name: 'record.csv', data: toCSV([r.rec]) }, { name: 'data_dictionary.csv', data: dictionaryCSV() }, { name: 'provenance.json', data: JSON.stringify(provenance(r.rec, r.R), null, 2) },
       { name: 'fhir_bundle.json', data: JSON.stringify(toFHIR([r.rec]), null, 2) }, { name: 'README.txt', data: README }];
+    if (q('.withTrain').checked) {
+      if (!r.R.masks.label) { msg('Edit the label first (Edit label (paint) under the viewer), or untick the training pack.', true); return; }
+      files.push({ name: 'ct.nii.gz', data: await niftiGz(r.R.V.data, r.R.V, 'NeuroKids CT (HU)') }, { name: 'label.nii.gz', data: await niftiGz(r.R.masks.label, r.R.V, 'NeuroKids edited ventricle label') },
+        { name: 'training.json', data: JSON.stringify({ neurokids_training_pack: 1, schema_version: SCHEMA_VERSION, record_id: r.rec.record_id, subject_id: r.rec.subject_id, site_id: r.rec.site_id,
+          label: { file: 'label.nii.gz', values: { 0: 'background', 1: 'ventricular CSF' }, source: r.rec.label_source, edited_slices: [...(r.R.labelInfo?.edited || [])].sort((a, b) => a - b), annotator: r.rec.label_annotator, volume_ml: r.rec.ref_ventricles_ml },
+          image: { file: 'ct.nii.gz', units: 'HU', orientation: 'voxels LPS-ordered (x->L, y->P, z->S), RAS affine', size: [r.R.V.nx, r.R.V.ny, r.R.V.nz], spacing_mm: r.R.V.spacing },
+          age_months: r.rec.age_months, etiology: r.rec.etiology, app_version: APP_VERSION }, null, 2) });
+    }
     if (r.R.masks.ai) files.push({ name: 'mask_ai.nii.gz', data: await niftiGz(r.R.masks.ai, r.R.V, 'NeuroKids AI ventricle mask') });
     if (r.R.masks.csf) files.push({ name: 'mask_csf.nii.gz', data: await niftiGz(r.R.masks.csf, r.R.V, 'NeuroKids CSF baseline mask') });
-    const nm = `${r.rec.subject_id}_scan${r.rec.scan_number ?? 'x'}_neurokids.zip`.replace(/[^A-Za-z0-9._-]/g, '_');
+    const nm = `${r.rec.subject_id}_scan${r.rec.scan_number ?? 'x'}_neurokids${q('.withTrain').checked ? '_training' : ''}.zip`.replace(/[^A-Za-z0-9._-]/g, '_');
     saveBlob(await zip(files), nm); msg(`Downloaded ${nm}.`);
   };
   const stamp = () => new Date().toISOString().slice(0, 10);
