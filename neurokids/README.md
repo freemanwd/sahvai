@@ -41,6 +41,15 @@ The fast-radiology repository publishes code but **no trained weights**, and its
 The site ships `models/neurokids-lite-test.onnx`, a small U-Net trained on those 3 slices (the 4th held out) purely to test the pipeline end to end.
 **It will not generalise to other patients.** Do not use its volumes. Retrained versions built from your hand-corrected cases appear in the model list as they are added (see *Improving the model with your cases*).
 
+**Model history**
+
+| Version | Training data | Result | Status |
+|---|---|---|---|
+| pipeline-test | 4 public sample slices (1 scan) | exercises the pipeline only | demo |
+| **lite v1** (2 Dec 2026) | 1 hand-corrected paediatric case (site BR, 18 months, 103 slices) + the 4 sample slices | training-fit Dice 0.94 (256 vs 279 mL). Finds the hand-added right-sided CSF space on slices 28–31, including slice 28, which was left out of training; misses its tip on 24–25. Adult check scans without labels: 23.7 and 15.6 mL | unvalidated: no held-out cases yet |
+
+The AI mask is also passed through a CSF-density gate. Voxels outside −30…50 HU are dropped, since ventricular CSF is never fat, muscle or bone. This removed false positives in neck fat on an adult scan without changing the paediatric Dice.
+
 To get a real model:
 
 1. Assemble labelled scans in the paper's layout: `DATA/<patient>/<exam>/CT/*.dcm` with matching `DATA/<patient>/<exam>/label/*.dcm` (0/1 masks, same file names).
@@ -115,6 +124,8 @@ python tools/train_from_packs.py --packs ~/neurokids-packs        # add --arch r
 
 Each run:
 - fine-tunes from the current weights (`models/neurokids-lite.pth`), so learning accumulates
+- samples hand-edited slices 6× more often, and uses generalised Dice plus weighted cross-entropy, so small ventricles on low slices still count
+- leaves out unedited slices between edited ones, and the 3 slices just beyond the edited range, because they may not be fully corrected
 - adds the 4 public sample slices
 - holds out about 20% of the cases (once there are 3 or more) and scores the new and the previous model on them: Dice, and volume against the hand-edited label
 - writes `models/neurokids-lite-vN.onnx` with a model card (`.json`) listing cases, slices and scores

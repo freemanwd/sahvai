@@ -45,6 +45,7 @@ from train import augment, generalized_dice_loss  # noqa: E402
 ROOT = Path(__file__).resolve().parent.parent
 MODELS = ROOT / 'models'
 SIZE = nm.INPUT_SIZE
+HU_GATE = (-30, 50)
 
 
 # ---------------- loading packs ----------------
@@ -107,10 +108,22 @@ def prep_label(m):
     return m.astype(np.float32)
 
 
-def case_slices(pk, neg_ratio, rng):
-    """All slices with ventricle in the label, plus some without (inside the head) so the model learns to say no."""
-    pos = [z for z in range(pk['label'].shape[0]) if pk['label'][z].any()]
-    head = [z for z in range(pk['ct'].shape[0]) if (pk['ct'][z] > -200).mean() > 0.05 and z not in pos]
+def case_slices(pk, neg_ratio, rng, skip_gaps=True):
+    """All slices with ventricle in the label, plus some without (inside the head) so the model learns to say no.
+
+    When the label was edited by hand, slices lying between edited slices that were not edited themselves are
+    left out (they are probably not fully corrected yet), as are the 3 slices just beyond the edited range,
+    which are not used as negatives either."""
+    nz = pk['label'].shape[0]
+    edited = sorted(pk['meta'].get('label', {}).get('edited_slices', []) or [])
+    skip = set()
+    if skip_gaps and edited:
+        skip = {z for z in range(edited[0], edited[-1] + 1) if z not in edited}
+        skip |= {z for z in range(max(0, edited[0] - 3), edited[0])} | {z for z in range(edited[-1] + 1, min(nz, edited[-1] + 4))}
+        skip -= {z for z in skip if pk['label'][z].any() and z not in range(edited[0], edited[-1] + 1)}
+        pk['skipped'] = sorted(skip)
+    pos = [z for z in range(nz) if pk['label'][z].any() and z not in skip]
+    head = [z for z in range(pk['ct'].shape[0]) if (pk['ct'][z] > -200).mean() > 0.05 and z not in pos and z not in skip]
     rng.shuffle(head)
     neg = head[:int(math.ceil(neg_ratio * len(pos)))] if pos else head[:4]
     return sorted(pos + neg)
@@ -137,14 +150,15 @@ def predict_case(model, ct, dev, bs=4):
             if pz.shape != (ny, nx):
                 pz = cv2.resize(pz, (nx, ny), interpolation=cv2.INTER_LINEAR)
             out[z0 + j] = pz > 0.5
-    return postprocess(out)
+    out = postprocess(out)
+    return out & ((ct >= HU_GATE[0]) & (ct <= HU_GATE[1]))   # same CSF-density gate as the browser (lib/hydro.js)
 
 
 def score(pred, lab, spacing):
     inter, s = int((pred & lab).sum()), int(pred.sum() + lab.sum())
     vox = spacing[0] * spacing[1] * spacing[2] / 1000
     return dict(dice=round(2 * inter / s, 4) if s else 1.0, vol_pred_ml=round(float(pred.sum()) * vox, 2), vol_label_ml=round(float(lab.sum()) * vox, 2),
-                vol_err_ml=round(float(pred.sum() - lab.sum()) * vox, 2))
+                vol_err_ml=round((float(pred.sum()) - float(lab.sum())) * vox, 2))
 
 
 def load_model(arch, ckpt, dev):
@@ -182,6 +196,10 @@ def main():
     ap.add_argument('--holdout', type=float, default=0.2, help='fraction of cases held out for scoring (at least 1 once there are 3 cases)')
     ap.add_argument('--final', action='store_true', help='train on every case, no hold-out (after the held-out scores look good)')
     ap.add_argument('--no-samples', action='store_true', help='leave out the 4 public sample slices')
+    ap.add_argument('--edited-weight', type=float, default=6.0, help='how much more often hand-edited slices are sampled')
+    ap.add_argument('--ce-weight', type=float, default=0.5, help='weight of the cross-entropy term added to the generalised Dice loss')
+    ap.add_argument('--keep-gaps', action='store_true', help='also train on unedited slices between hand-edited ones')
+    ap.add_argument('--check', default='', help='folder of unlabelled NIfTI scans to report predicted volumes on (sanity check)')
     ap.add_argument('--neg-ratio', type=float, default=0.3, help='slices without ventricle per slice with ventricle')
     ap.add_argument('--epochs', type=int, default=12)
     ap.add_argument('--steps-per-epoch', type=int, default=0, help='0 = one pass over the training slices')
@@ -192,6 +210,7 @@ def main():
     ap.add_argument('--out-dir', default=str(MODELS), help='where the ONNX, checkpoint and model card go')
     ap.add_argument('--no-register', action='store_true', help='do not touch lib/models.js or the warm-start checkpoint (dry run)')
     ap.add_argument('--fp16', action='store_true')
+    ap.add_argument('--from-ckpt', default='', help='skip training: score, export and register an already-trained checkpoint (e.g. after an interrupted run)')
     a = ap.parse_args()
 
     random.seed(a.seed); np.random.seed(a.seed); torch.manual_seed(a.seed)
@@ -215,15 +234,23 @@ def main():
     tr_p, va_p = [p for p in packs if p['case'] not in val_cases], [p for p in packs if p['case'] in val_cases]
     print(f'  training on {len(tr_p)} scan(s); held out for scoring: {", ".join(sorted(val_cases)) or "none (fewer than 3 cases, or --final)"}')
 
-    xs, ys, per_case = [], [], {}
+    xs, ys, ws, per_case = [], [], [], {}
     for p in tr_p:
-        zs = case_slices(p, a.neg_ratio, rng)
+        zs = case_slices(p, a.neg_ratio, rng, not a.keep_gaps)
         per_case[p['key']] = len(zs)
+        if p.get('skipped'):
+            print(f"  {p['case']}: left out slices {[z + 1 for z in p['skipped']]} (unedited slices inside or just beyond the hand-edited range)")
+        edited = set(p['meta'].get('label', {}).get('edited_slices', []) or [])
+        amax = max(1, int(p['label'].sum((1, 2)).max()))
         for z in zs:
             xs.append(prep(p['ct'][z])); ys.append(prep_label(p['label'][z]))
+            area = int(p['label'][z].sum())
+            # hand-corrected slices teach the most; small ventricles are rarer and easy to drown out
+            ws.append(a.edited_weight if z in edited else 3.0 if 0 < area < 0.2 * amax else 1.0)
     if not a.no_samples:
-        sx, sy = sample_slices(); xs += sx; ys += sy; per_case['public-sample-slices'] = len(sx)
+        sx, sy = sample_slices(); xs += sx; ys += sy; ws += [1.0] * len(sx); per_case['public-sample-slices'] = len(sx)
     X, Y = torch.tensor(np.stack(xs))[:, None], torch.tensor(np.stack(ys))[:, None]
+    W = torch.tensor(ws, dtype=torch.float)
     print(f'  {len(X)} training slices ({int(sum(y.any() for y in ys))} with ventricle)')
 
     net, model = load_model(a.arch, str(warm) if warm.exists() else '', dev)
@@ -235,16 +262,21 @@ def main():
         model.eval()
         before = {p['key']: score(predict_case(model, p['ct'], dev), p['label'], p['spacing']) for p in va_p}
 
+    if a.from_ckpt:
+        net.load_state_dict(torch.load(a.from_ckpt, map_location='cpu', weights_only=False)['state_dict']); a.epochs = 0
+        print(f'  using the trained weights in {a.from_ckpt} (no training)')
     steps = a.steps_per_epoch or max(1, math.ceil(len(X) / a.bs))
     opt = torch.optim.AdamW(net.parameters(), lr=a.lr, weight_decay=a.wd)
-    sched = torch.optim.lr_scheduler.OneCycleLR(opt, max_lr=a.lr, total_steps=a.epochs * steps, pct_start=0.3)
+    sched = torch.optim.lr_scheduler.OneCycleLR(opt, max_lr=a.lr, total_steps=max(1, a.epochs * steps), pct_start=0.3)
     for ep in range(a.epochs):
         net.train(); tot = 0.0
         for _ in range(steps):
-            idx = torch.randint(len(X), (min(a.bs, len(X)),))
+            idx = torch.multinomial(W, min(a.bs, len(X)), replacement=True)
             x, y = augment(X[idx], Y[idx])
             x, y = x.to(dev), y.to(dev)
-            loss = generalized_dice_loss(net((x.repeat(1, 3, 1, 1) - model.mean) / model.std), y)
+            logits = net((x.repeat(1, 3, 1, 1) - model.mean) / model.std)
+            # generalised Dice (as in the paper) + weighted cross-entropy, so small ventricles on low slices still count
+            loss = generalized_dice_loss(logits, y) + a.ce_weight * F.cross_entropy(logits, y[:, 0].long(), weight=torch.tensor([1.0, 3.0], device=dev))
             opt.zero_grad(); loss.backward(); opt.step(); sched.step(); tot += loss.item()
         print(f'  epoch {ep + 1}/{a.epochs}  loss {tot / steps:.4f}', flush=True)
 
@@ -252,6 +284,23 @@ def main():
     after = {p['key']: score(predict_case(model, p['ct'], dev), p['label'], p['spacing']) for p in va_p}
     fit = {p['key']: score(predict_case(model, p['ct'], dev), p['label'], p['spacing']) for p in tr_p[:3]}
     mean = lambda d: round(float(np.mean([v['dice'] for v in d.values()])), 4) if d else None  # noqa: E731
+
+    sanity = {}
+    if a.check:
+        for f in sorted(Path(a.check).expanduser().glob('*.nii*')):
+            im = nib.load(f)
+            arr = np.asarray(im.dataobj, dtype=np.float32)
+            ax = nib.aff2axcodes(im.affine)
+            # reorient to the tool's convention: axes (z=S, y=P, x=L)
+            order = [ax.index(c) if c in ax else ax.index({'L': 'R', 'P': 'A', 'S': 'I'}[c]) for c in 'SPL']
+            arr = arr.transpose(order)
+            for k, c in enumerate('SPL'):
+                if c not in ax:
+                    arr = arr[::-1] if k == 0 else arr[:, ::-1] if k == 1 else arr[:, :, ::-1]
+            zooms = [im.header.get_zooms()[i] for i in order][::-1]
+            pred = predict_case(model, np.ascontiguousarray(arr), dev)
+            sanity[f.name] = round(float(pred.sum()) * float(zooms[0]) * float(zooms[1]) * float(zooms[2]) / 1000, 1)
+        print('  sanity check volumes (unlabelled scans):', sanity)
 
     ver = next_version(a.arch)
     name = f'NeuroKids {a.arch} v{ver}'
@@ -262,13 +311,14 @@ def main():
         'name': name, 'version': ver, 'arch': a.arch, 'created': dt.date.today().isoformat(), 'parent': warm.name if warm.exists() else None,
         'training_cases': sorted({p['case'] for p in tr_p}), 'training_scans': len(tr_p), 'training_slices': len(X), 'slices_per_scan': per_case,
         'heldout_cases': sorted(val_cases), 'heldout_dice_mean': mean(after), 'heldout_dice_previous_model': mean(before),
-        'heldout': after, 'heldout_previous_model': before, 'training_fit': fit,
+        'heldout': after, 'heldout_previous_model': before, 'training_fit': fit, 'sanity_check_ml': sanity,
+        'left_out_slices': {p['case']: [z + 1 for z in p.get('skipped', [])] for p in tr_p if p.get('skipped')},
         'validated': False, 'final': a.final,
         'note': ('Held-out Dice compares the model with hand-edited labels on cases it never saw in training.' if va_p else
                  'No held-out cases yet (fewer than 3, or --final): the numbers below are training fit only and say nothing about new patients.'),
         'privacy': 'Trained on de-identified CT slices; the training packs are not distributed with the weights.',
     }
-    (Path(f'{stem}.json')).write_text(json.dumps(card, indent=2))
+    (Path(f'{stem}.json')).write_text(json.dumps(card, indent=2, default=float))
     export(ck, f'{stem}.onnx', a.fp16, name, extra_meta={'version': ver, 'heldout_dice_mean': card['heldout_dice_mean'], 'training_cases': len(card['training_cases'])})
 
     print('\nResult')

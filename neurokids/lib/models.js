@@ -3,6 +3,7 @@
 // Large files are best hosted on Hugging Face and referenced by a pinned-commit URL.
 export const MODELS = [
   // NEUROKIDS-MODELS-START (train_from_packs.py adds new versions here)
+  {"id": "lite-v1", "name": "NeuroKids lite v1 (1 case, not yet scored on held-out cases)", "url": "models/neurokids-lite-v1.onnx", "card": "models/neurokids-lite-v1.json", "validated": false, "note": "Retrained on 1 hand-corrected case(s) (103 slices) on 2026-12-02. No held-out cases yet, so accuracy on new patients is unknown. Check the masks slice by slice; set validated: true in lib/models.js only after your own validation."},
   {
     id: 'lite-test',
     name: 'Pipeline-test U-Net (4 sample slices only)',

@@ -2,10 +2,12 @@
 //   open_dcm_image: clip to [-100, 100] HU -> uint8 -> cv2.equalizeHist -> /255
 //   2D U-Net per axial slice, argmax over {void, water}
 //   postprocess: slice-to-slice consistency along z
+//   then (NeuroKids) a CSF-density gate: voxels outside -30..50 HU are dropped
 // The ONNX model takes image [N,1,512,512] and returns prob [N,1,512,512]
 // (see tools/neurokids_model.py BrowserWrapper).
 
 export const SIZE = 512;
+export const HU_GATE = [-30, 50];
 const WMIN = -100, WMAX = 100;
 
 // Round half to even, as OpenCV's saturate_cast<uchar>(float) does.
@@ -95,5 +97,10 @@ export async function segment(ort, sess, V, { batch = 2, progress = () => {}, lo
     progress(Math.min(1, (z0 + b) / nz));
   }
   log(`AI segmentation: ${nz} slices in ${((performance.now() - t0) / 1000).toFixed(1)}s`);
-  return post ? postprocess(mask, plane, nz) : mask;
+  const m = post ? postprocess(mask, plane, nz) : mask;
+  // CSF-density gate: ventricular CSF is never fat, muscle or bone, so drop voxels outside -30..50 HU
+  let cut = 0;
+  for (let i = 0; i < m.length; i++) if (m[i] && (V.data[i] < HU_GATE[0] || V.data[i] > HU_GATE[1])) { m[i] = 0; cut++; }
+  if (cut) log(`AI mask: ${cut} voxels outside ${HU_GATE[0]}..${HU_GATE[1]} HU removed`);
+  return m;
 }

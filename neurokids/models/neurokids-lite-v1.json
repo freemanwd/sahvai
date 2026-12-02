@@ -1,0 +1,52 @@
+{
+  "name": "NeuroKids lite v1",
+  "version": 1,
+  "arch": "lite",
+  "created": "2026-12-02",
+  "parent": "pipeline-test weights (4 public sample slices)",
+  "training_cases": [
+    "BR-SSZC7P7H98VN"
+  ],
+  "training_scans": 1,
+  "training_slices": 103,
+  "slices_per_scan": {
+    "BR-SSZC7P7H98VN|3dff7135": 99,
+    "public-sample-slices": 4
+  },
+  "heldout_cases": [],
+  "heldout_dice_mean": null,
+  "heldout_dice_previous_model": null,
+  "heldout": {},
+  "heldout_previous_model": {},
+  "training_fit": {
+    "BR-SSZC7P7H98VN|3dff7135": {
+      "dice": 0.9366,
+      "vol_pred_ml": 256.42,
+      "vol_label_ml": 279.22,
+      "vol_err_ml": -22.8
+    }
+  },
+  "sanity_check_ml": {
+    "ID_53d3458f56.nii.gz": 23.7,
+    "ID_a186fdc315.nii.gz": 15.6
+  },
+  "left_out_slices": {
+    "BR-SSZC7P7H98VN": [
+      21,
+      22,
+      23,
+      26,
+      28
+    ]
+  },
+  "validated": false,
+  "final": false,
+  "note": "No held-out cases yet (fewer than 3, or --final): the numbers below are training fit only and say nothing about new patients.",
+  "privacy": "Trained on de-identified CT slices; the training packs are not distributed with the weights.",
+  "training_history": [
+    "15 epochs, lr 1e-3, generalised Dice loss, from the pipeline-test weights: good on large ventricles, missed the small right-sided CSF space on slices 24-31",
+    "10 epochs, lr 5e-4, generalised Dice + weighted cross-entropy, hand-edited slices sampled 6x: picks up the right-sided space on slices 28-31 (slice 28 was left out of training), misses its tip on slices 24-25"
+  ],
+  "postprocess": "paper slice-consistency filter, then CSF-density gate (-30..50 HU)",
+  "sanity_check_note": "Two adult head CTs without labels (RSNA samples): predicted volumes 23.7 and 15.6 mL; before the HU gate one was 75 mL from false positives in neck fat."
+}
