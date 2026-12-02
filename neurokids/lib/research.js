@@ -13,7 +13,7 @@
 import { niftiGz } from './export.js';
 
 export const SCHEMA_VERSION = 'neurokids-research-1.0';
-export const APP_VERSION = '2026-11-20';
+export const APP_VERSION = '2026-12-02';
 const SITE_URL = 'https://freemanwd.github.io/NeuroKids/';
 const CODE_SYSTEM = SITE_URL + 'fhir/CodeSystem/neurokids-research';
 
@@ -278,7 +278,7 @@ function trainText(R) {
   if (!R.masks.label) return 'Training pack: no edited label yet. Use Edit label (paint) under the viewer to correct the ventricles.';
   let c = 0; const m = R.masks.label; for (let j = 0; j < m.length; j++) c += m[j];
   const ml = c * R.V.spacing[0] * R.V.spacing[1] * R.V.spacing[2] / 1000, n = R.labelInfo ? R.labelInfo.edited.size : 0;
-  return `Edited label ready: ${ml.toFixed(1)} mL, ${n} slice${n === 1 ? '' : 's'} edited.`;
+  return `Edited label ready: ${ml.toFixed(1)} mL, ${n} slice${n === 1 ? '' : 's'} edited. To use it for training, press “Download training pack (CT + label)”; a plain download leaves the CT and label out.`;
 }
 export function updateResearch(el, R) {
   el.querySelector('.meas').textContent = measText(R);
@@ -344,6 +344,7 @@ export function mountResearch(host, getR) {
     <div class="acts">
       <button class="rbtn add" type="button">Add to site dataset</button>
       <button class="rbtn ghost dl" type="button">Download this scan (.zip)</button>
+      <button class="rbtn trainbtn" type="button" title="Download this scan with the CT and the edited label, for retraining the model">Download training pack (CT + label)</button>
       <span class="msg"></span>
     </div>
     <div class="acts ds">
@@ -378,6 +379,11 @@ export function mountResearch(host, getR) {
     const f = form(); if (!f.studyId.trim()) { msg('Enter a study ID (it is turned into a pseudonym).', true); q('.study').focus(); return null; }
     if (!settings().siteId) { msg('Enter your site code.', true); q('.site').focus(); return null; }
     return { rec: await buildRecord(R, f), R };
+  };
+  q('.trainbtn').onclick = () => {
+    const R = getR();
+    if (!R || !R.masks || !R.masks.label) { msg('No edited label yet: press Edit label (paint) under the viewer and correct the ventricles first.', true); return; }
+    q('.withTrain').checked = true; q('.dl').click();
   };
   q('.add').onclick = async () => {
     const r = await record(); if (!r) return;

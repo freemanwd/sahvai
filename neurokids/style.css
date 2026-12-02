@@ -144,3 +144,5 @@ canvas.painting { cursor: none; touch-action: none; }
 .rx .train .anno { margin-top: 6px; }
 .rx .train .warn { color: #f5c451; }
 .rx .tstat { color: #ffb070; font-weight: 600; margin: 0 0 6px; }
+.rx .rbtn.trainbtn { background: #ff7300; border-color: #ff7300; color: #1a0d00; }
+.pexport { background: #3a1d00; border-color: #ff7300; color: #ffb070; font-weight: 600; }

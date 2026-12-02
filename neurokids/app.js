@@ -228,3 +228,12 @@ $('exRx').onclick = () => { const b = $('researchBox'); if (!b) return; b.open =
 
 mountResearch($('researchHost'), () => R);
 exportState();
+
+// paint panel shortcut to the training-pack export
+$('pExport').onclick = () => {
+  const b = $('researchBox'); if (!b) return;
+  b.open = true; b.querySelector('.withTrain').checked = true;
+  b.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  const id = b.querySelector('.study'), site = b.querySelector('.site');
+  setTimeout(() => (!site.value ? site : !id.value ? id : b.querySelector('.trainbtn')).focus(), 400);
+};
